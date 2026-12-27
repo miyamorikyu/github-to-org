@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 import warnings
 from collections.abc import Collection
 from pathlib import Path
@@ -120,7 +121,10 @@ def issue_to_node_str(
 ):
     """Format a Github Issue as an org-mode node."""
     priority = "" if priority is None else f"[#{priority}]"
-    title = f"Review {issue.title}" if review else issue.title
+    # Break Org link delimiters with a zero-width space in user-provided titles.
+    title = re.sub(r"\[(?=\[)", "[\u200b", " ".join(issue.title.splitlines()))
+    if review:
+        title = f"Review {title}"
     deadline = f"DEADLINE: <{schedule:%Y-%m-%d}>\n" if schedule else ""
 
     return (
@@ -162,9 +166,8 @@ def get_org_nodes(issues: dict) -> tuple[dict, dict]:
         else:
             existing = {}
 
-        reviews = {}
-        if repo_cfg[repo].get("reviews", False):
-            reviews = get_requested_reviews(repo)
+        reviews = get_requested_reviews(repo) if repo_cfg[repo].get("reviews") else {}
+        if reviews:
             # A PR can be both assigned to the user and awaiting their review.
             by_number = {issue.number: issue for issue in issue_list}
             by_number.update(reviews)
@@ -175,10 +178,12 @@ def get_org_nodes(issues: dict) -> tuple[dict, dict]:
             existing_tasks=existing,
             settings=repo_cfg[repo],
             level=level or 0,
-            review_numbers=reviews,
+            review_numbers=reviews or (),
         )
 
-        closers[repo] = find_closed_issues(existing, issue_list)
+        closers[repo] = (
+            find_closed_issues(existing, issue_list) if reviews is not None else ""
+        )
 
         out[repo] = text
     return out, closers

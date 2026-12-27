@@ -1,8 +1,10 @@
 """Routines for scraping GitHub Issues."""
 
+from __future__ import annotations
+
 import logging
 
-from github import Github, UnknownObjectException
+from github import Github, GithubException, UnknownObjectException
 
 from .cfg import config, get_repo_config
 
@@ -32,10 +34,24 @@ def get_filtered_issues(repo_name: str, filters: dict) -> list:
     return issues
 
 
-def get_requested_reviews(repo_name: str) -> dict:
-    """Index open PRs with a pending direct review request by pull number."""
-    query = f"repo:{repo_name} is:pr is:open user-review-requested:@me"
-    return {pr.number: pr for pr in gh.search_issues(query)}
+def get_requested_reviews(repo_name: str) -> dict | None:
+    """Return direct review requests by PR number, or None on API failure."""
+    # The paginated pulls endpoint includes reviewers and has no search cutoff.
+    try:
+        login = user.login.casefold()
+        pulls = gh.withLazy(True).get_repo(repo_name).get_pulls(state="open")
+        return {
+            pr.number: pr.as_issue()
+            for pr in pulls
+            if any(r.login.casefold() == login for r in pr.requested_reviewers)
+        }
+    except GithubException as exc:
+        logger.warning(
+            "Could not load reviews for %s (HTTP %s). Skipping closure suggestions.",
+            repo_name,
+            exc.status,
+        )
+        return None
 
 
 def get_all_github_issues(repo: list[str], org: list[str]) -> dict:
