@@ -5,11 +5,13 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import warnings
+from collections.abc import Collection
 from pathlib import Path
 
 from github.Issue import Issue
 
 from .cfg import get_repo_config
+from .github import get_requested_reviews
 from .priorities import get_priority
 from .schedules import get_schedule
 
@@ -85,7 +87,11 @@ def get_existing_tasks(node: str, repo: str) -> dict[int, str]:
 
 
 def convert_issue_list_to_org(
-    issues: list[Issue], existing_tasks: dict[int, str], settings: dict, level: int
+    issues: list[Issue],
+    existing_tasks: dict[int, str],
+    settings: dict,
+    level: int,
+    review_numbers: Collection[int] = (),
 ) -> str:
     """Convert your list of issues to an Org structure."""
     text = ""
@@ -93,24 +99,33 @@ def convert_issue_list_to_org(
         if issue.number not in existing_tasks:
             priority = get_priority(issue, settings.get("priority", []))
             schedule = get_schedule(issue, settings.get("schedule", {}))
-            text += issue_to_node_str(issue, priority, schedule, level + 1)
+            text += issue_to_node_str(
+                issue,
+                priority,
+                schedule,
+                level + 1,
+                review=issue.number in review_numbers,
+            )
 
     return text
 
 
 def issue_to_node_str(
-    issue: Issue, priority: str | None, schedule: dt.datetime, level: int
+    issue: Issue,
+    priority: str | None,
+    schedule: dt.datetime | None,
+    level: int,
+    *,
+    review: bool = False,
 ):
     """Format a Github Issue as an org-mode node."""
     priority = "" if priority is None else f"[#{priority}]"
-    if schedule is None:
-        schedule = ""
-    else:
-        schedule = f"DEADLINE: <{schedule.year}-{schedule.month}-{schedule.day}>"
+    title = f"Review {issue.title}" if review else issue.title
+    deadline = f"DEADLINE: <{schedule:%Y-%m-%d}>\n" if schedule else ""
 
     return (
         f"{'*' * level} TODO {priority} [[{issue.html_url}][{issue.repository.name}/"
-        f"{issue.number}]]: {issue.title}\n"
+        f"{issue.number}]]: {title}\n{deadline}"
     )
 
 
@@ -147,11 +162,20 @@ def get_org_nodes(issues: dict) -> tuple[dict, dict]:
         else:
             existing = {}
 
+        reviews = {}
+        if repo_cfg[repo].get("reviews", False):
+            reviews = get_requested_reviews(repo)
+            # A PR can be both assigned to the user and awaiting their review.
+            by_number = {issue.number: issue for issue in issue_list}
+            by_number.update(reviews)
+            issue_list = list(by_number.values())
+
         text = convert_issue_list_to_org(
             issue_list,
             existing_tasks=existing,
             settings=repo_cfg[repo],
             level=level or 0,
+            review_numbers=reviews,
         )
 
         closers[repo] = find_closed_issues(existing, issue_list)

@@ -32,6 +32,12 @@ def get_filtered_issues(repo_name: str, filters: dict) -> list:
     return issues
 
 
+def get_requested_reviews(repo_name: str) -> dict:
+    """Index open PRs with a pending direct review request by pull number."""
+    query = f"repo:{repo_name} is:pr is:open user-review-requested:@me"
+    return {pr.number: pr for pr in gh.search_issues(query)}
+
+
 def get_all_github_issues(repo: list[str], org: list[str]) -> dict:
     """Go to your github and grab a big ol' list of issues."""
     repos = get_repo_config()
